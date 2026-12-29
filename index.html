@@ -141,6 +141,15 @@
                 <i data-lucide="video-off" class="w-4 h-4"></i>
               </button>
             </div>
+
+            <!-- Multi-camera selector (shown when device exposes 2+ cameras) -->
+            <div id="cameraSelectWrap" class="hidden">
+              <label for="cameraSelect" class="block text-xs font-medium text-slate-600 mb-1 flex items-center gap-1.5">
+                <i data-lucide="camera" class="w-3.5 h-3.5 text-blue-600"></i>
+                Pilih Lensa Kamera
+              </label>
+              <select id="cameraSelect" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"></select>
+            </div>
           </div>
 
           <!-- Upload View -->
@@ -433,6 +442,8 @@
         resultTab: 'table',
         stream: null,
         facingMode: 'environment',
+        videoDevices: [],
+        selectedDeviceId: null,
         currentImageDataUrl: null,
         imageRotation: 0,
         lastSourceLabel: 'Kamera',
@@ -465,6 +476,8 @@
         btnCaptureScan: $('btnCaptureScan'),
         btnSwitchCamera: $('btnSwitchCamera'),
         btnStopCamera: $('btnStopCamera'),
+        cameraSelectWrap: $('cameraSelectWrap'),
+        cameraSelect: $('cameraSelect'),
         dropZone: $('dropZone'),
         fileInput: $('fileInput'),
         uploadPreviewWrap: $('uploadPreviewWrap'),
@@ -638,7 +651,55 @@
       }
 
       // Camera Controls
-      async function startCamera() {
+      function formatCameraLabel(device, idx, total) {
+        const raw = (device.label || '').trim();
+        if (!raw) return `Kamera ${idx + 1}`;
+        const lower = raw.toLowerCase();
+        const isBack = /back|rear|environment|belakang/.test(lower);
+        const isFront = /front|user|selfie|depan/.test(lower);
+        if (isBack) {
+          let tag = 'Kamera Belakang';
+          if (/ultra|wide|0\.5|0\.6/.test(lower)) tag = 'Belakang (Wide/Ultra)';
+          else if (/macro|makro/.test(lower)) tag = 'Belakang (Makro)';
+          else if (/tele|zoom|2x|3x/.test(lower)) tag = 'Belakang (Tele/Zoom)';
+          return `${tag} — ${raw}`;
+        }
+        if (isFront) return `Kamera Depan — ${raw}`;
+        return total > 1 ? `Kamera ${idx + 1} — ${raw}` : raw;
+      }
+
+      async function populateCameraDevices(activeDeviceId = null) {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+          state.videoDevices = videoInputs;
+
+          if (videoInputs.length <= 1) {
+            els.cameraSelectWrap.classList.add('hidden');
+            return;
+          }
+
+          els.cameraSelect.innerHTML = '';
+          videoInputs.forEach((dev, idx) => {
+            const opt = document.createElement('option');
+            opt.value = dev.deviceId;
+            opt.textContent = formatCameraLabel(dev, idx, videoInputs.length);
+            els.cameraSelect.appendChild(opt);
+          });
+
+          const targetId = activeDeviceId || state.selectedDeviceId || videoInputs[0].deviceId;
+          if (videoInputs.some((d) => d.deviceId === targetId)) {
+            els.cameraSelect.value = targetId;
+            state.selectedDeviceId = targetId;
+          }
+          els.cameraSelectWrap.classList.remove('hidden');
+        } catch (err) {
+          console.warn('enumerateDevices gagal:', err);
+        }
+      }
+
+      async function startCamera(deviceIdOverride = null) {
         stopCamera();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           els.cameraStatusText.textContent = 'Browser ini tidak mendukung akses kamera langsung. Silakan gunakan tab Unggah Gambar.';
@@ -646,13 +707,22 @@
           return;
         }
 
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: {
+        const chosenDeviceId = deviceIdOverride || state.selectedDeviceId;
+        const videoConstraints = chosenDeviceId
+          ? {
+              deviceId: { exact: chosenDeviceId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            }
+          : {
               facingMode: { ideal: state.facingMode },
               width: { ideal: 1280 },
               height: { ideal: 720 }
-            },
+            };
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
             audio: false
           });
           state.stream = stream;
@@ -666,8 +736,21 @@
           els.btnCaptureScan.classList.remove('hidden');
           els.btnSwitchCamera.classList.remove('hidden');
           els.btnStopCamera.classList.remove('hidden');
+
+          // Detect active camera ID and list all available lenses (multiple rear cameras, etc.)
+          const track = stream.getVideoTracks()[0];
+          const settings = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
+          const activeId = settings.deviceId || chosenDeviceId || null;
+          if (activeId) state.selectedDeviceId = activeId;
+          await populateCameraDevices(activeId);
+
           showToast('Kamera aktif. Arahkan ke teks lalu tekan Foto & Scan.', 'success');
         } catch (err) {
+          // If exact deviceId failed (e.g. disconnected lens), retry once with facingMode fallback
+          if (chosenDeviceId) {
+            state.selectedDeviceId = null;
+            return startCamera(null);
+          }
           let msg = 'Izin kamera ditolak atau tidak ditemukan. Silakan unggah gambar sebagai alternatif.';
           if (err && err.name === 'NotAllowedError') {
             msg = 'Izin akses kamera ditolak. Izinkan kamera di pengaturan browser atau gunakan tab Unggah Gambar.';
@@ -1537,11 +1620,27 @@
       els.tabResultTable.addEventListener('click', () => switchResultTab('table'));
       els.tabResultText.addEventListener('click', () => switchResultTab('text'));
 
-      els.btnStartCamera.addEventListener('click', startCamera);
+      els.btnStartCamera.addEventListener('click', () => startCamera(state.selectedDeviceId));
       els.btnStopCamera.addEventListener('click', stopCamera);
       els.btnSwitchCamera.addEventListener('click', () => {
-        state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
-        startCamera();
+        if (state.videoDevices.length > 1) {
+          const curIdx = state.videoDevices.findIndex((d) => d.deviceId === state.selectedDeviceId);
+          const nextIdx = (curIdx + 1) % state.videoDevices.length;
+          const nextDeviceId = state.videoDevices[nextIdx].deviceId;
+          state.selectedDeviceId = nextDeviceId;
+          startCamera(nextDeviceId);
+        } else {
+          state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+          state.selectedDeviceId = null;
+          startCamera(null);
+        }
+      });
+      els.cameraSelect.addEventListener('change', (e) => {
+        const newId = e.target.value;
+        if (newId) {
+          state.selectedDeviceId = newId;
+          startCamera(newId);
+        }
       });
       els.btnCaptureScan.addEventListener('click', captureFrameAndScan);
 

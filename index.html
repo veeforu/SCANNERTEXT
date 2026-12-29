@@ -1,0 +1,1514 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScanTeks — Scan Teks Kamera &amp; Export ke XLS</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+    }
+    body {
+      font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    .scan-frame {
+      background:
+        linear-gradient(to right, #3b82f6 3px, transparent 3px) 0 0,
+        linear-gradient(to bottom, #3b82f6 3px, transparent 3px) 0 0,
+        linear-gradient(to left, #3b82f6 3px, transparent 3px) 100% 0,
+        linear-gradient(to bottom, #3b82f6 3px, transparent 3px) 100% 0,
+        linear-gradient(to right, #3b82f6 3px, transparent 3px) 0 100%,
+        linear-gradient(to top, #3b82f6 3px, transparent 3px) 0 100%,
+        linear-gradient(to left, #3b82f6 3px, transparent 3px) 100% 100%,
+        linear-gradient(to top, #3b82f6 3px, transparent 3px) 100% 100%;
+      background-repeat: no-repeat;
+      background-size: 26px 26px;
+    }
+    @keyframes scanLine {
+      0% { top: 8%; opacity: 0.25; }
+      50% { top: 88%; opacity: 0.9; }
+      100% { top: 8%; opacity: 0.25; }
+    }
+    .scan-laser {
+      animation: scanLine 2.4s ease-in-out infinite;
+    }
+    .drop-active {
+      border-color: #2563eb !important;
+      background-color: #eff6ff !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <i data-lucide="scan-text" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">ScanTeks ke Excel</h1>
+          <p class="text-xs text-slate-500 hidden sm:block">Pindai teks dari kamera atau gambar, rapikan, lalu export ke .XLS</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="rowBadge" class="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+          <i data-lucide="table-2" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span><strong id="rowCountTop">0</strong> baris</span>
+        </span>
+        <button id="btnHistoryOpen" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+          <i data-lucide="history" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Riwayat</span>
+          <span id="historyCount" class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-700">0</span>
+        </button>
+        <button id="btnExportQuick" type="button" class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          <span>Export .XLS</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+
+      <!-- Left Column: Camera / Image Capture -->
+      <section class="lg:col-span-5 flex flex-col gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <!-- Source Tabs -->
+          <div class="flex items-center justify-between px-4 pt-3 pb-2 border-b border-slate-100 gap-2 flex-wrap">
+            <div class="inline-flex bg-slate-100 p-1 rounded-xl">
+              <button id="tabSourceCamera" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition">
+                <i data-lucide="camera" class="w-4 h-4"></i>
+                Kamera
+              </button>
+              <button id="tabSourceUpload" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition">
+                <i data-lucide="image-up" class="w-4 h-4"></i>
+                Unggah Gambar
+              </button>
+            </div>
+            <button id="btnLoadDemo" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              Contoh Struk
+            </button>
+          </div>
+
+          <!-- Camera View -->
+          <div id="panelSourceCamera" class="p-4 flex flex-col gap-3">
+            <div class="relative w-full aspect-[4/3] bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center">
+              <video id="cameraVideo" class="w-full h-full object-cover hidden" autoplay playsinline muted></video>
+              <canvas id="previewCanvas" class="w-full h-full object-contain hidden bg-slate-900"></canvas>
+
+              <!-- Scanning guide overlay when camera is active -->
+              <div id="cameraOverlay" class="pointer-events-none absolute inset-4 scan-frame hidden">
+                <div class="scan-laser absolute left-2 right-2 h-0.5 bg-blue-400 shadow-[0_0_8px_#60a5fa]"></div>
+              </div>
+
+              <!-- Placeholder before camera starts -->
+              <div id="cameraPlaceholder" class="px-6 text-center text-slate-300 flex flex-col items-center gap-2.5">
+                <div class="w-14 h-14 rounded-2xl bg-slate-800 flex items-center justify-center text-blue-400">
+                  <i data-lucide="camera" class="w-7 h-7"></i>
+                </div>
+                <div class="text-sm font-medium text-white">Kamera Belum Aktif</div>
+                <p id="cameraStatusText" class="text-xs text-slate-400 max-w-xs leading-relaxed">
+                  Tekan tombol <strong class="text-slate-200">Aktifkan Kamera</strong> untuk memindai dokumen langsung, atau gunakan tab Unggah Gambar / Contoh Struk.
+                </p>
+              </div>
+            </div>
+
+            <!-- Camera Controls -->
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btnStartCamera" type="button" class="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition">
+                <i data-lucide="video" class="w-4 h-4"></i>
+                Aktifkan Kamera
+              </button>
+              <button id="btnCaptureScan" type="button" class="hidden flex-1 min-w-[150px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition">
+                <i data-lucide="aperture" class="w-4 h-4"></i>
+                Foto &amp; Scan
+              </button>
+              <button id="btnSwitchCamera" type="button" title="Ganti Kamera Depan/Belakang" class="hidden inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+              </button>
+              <button id="btnStopCamera" type="button" title="Matikan Kamera" class="hidden inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-medium rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition">
+                <i data-lucide="video-off" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Upload View -->
+          <div id="panelSourceUpload" class="hidden p-4 flex flex-col gap-3">
+            <div id="dropZone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center bg-slate-50/60 hover:bg-slate-50 transition cursor-pointer">
+              <input id="fileInput" type="file" accept="image/*" class="hidden" />
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+                </div>
+                <div class="text-sm font-semibold text-slate-800">Pilih atau tarik gambar ke sini</div>
+                <p class="text-xs text-slate-500">Mendukung JPG, PNG, WebP (struk, nota, dokumen, catatan)</p>
+              </div>
+            </div>
+            <div id="uploadPreviewWrap" class="hidden relative w-full aspect-[4/3] bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center">
+              <img id="uploadPreviewImg" alt="Pratinjau gambar untuk dipindai" class="max-w-full max-h-full object-contain" />
+            </div>
+          </div>
+
+          <!-- Image Adjustments & OCR Settings -->
+          <div class="px-4 pb-4 pt-2 border-t border-slate-100 flex flex-col gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label for="ocrLang" class="block text-xs font-medium text-slate-600 mb-1">Bahasa Teks (OCR)</label>
+                <select id="ocrLang" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+                  <option value="ind+eng" selected>Indonesia + Inggris</option>
+                  <option value="ind">Bahasa Indonesia</option>
+                  <option value="eng">Bahasa Inggris</option>
+                </select>
+              </div>
+              <div>
+                <label for="parseMode" class="block text-xs font-medium text-slate-600 mb-1">Format Masuk ke Tabel</label>
+                <select id="parseMode" class="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+                  <option value="receipt" selected>Otomatis Struk / Item-Harga</option>
+                  <option value="line">Per Baris (1 kolom)</option>
+                  <option value="delimiter">Pisah Tab / Koma / ;</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input id="chkEnhance" type="checkbox" checked class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+                <span>Tingkatkan kontras (Grayscale)</span>
+              </label>
+
+              <div class="flex items-center gap-1.5">
+                <button id="btnRotateLeft" type="button" title="Putar Kiri 90°" class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition disabled:opacity-40" disabled>
+                  <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                </button>
+                <button id="btnRotateRight" type="button" title="Putar Kanan 90°" class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition disabled:opacity-40" disabled>
+                  <i data-lucide="rotate-cw" class="w-4 h-4"></i>
+                </button>
+                <button id="btnResetImage" type="button" title="Hapus Gambar" class="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition disabled:opacity-40" disabled>
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+
+            <button id="btnRunOcr" type="button" disabled class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm">
+              <i data-lucide="scan-line" class="w-4 h-4"></i>
+              <span>Scan Teks Sekarang</span>
+            </button>
+
+            <!-- OCR Progress Bar -->
+            <div id="ocrProgressWrap" class="hidden bg-blue-50 border border-blue-100 rounded-xl p-3">
+              <div class="flex items-center justify-between text-xs font-medium text-blue-800 mb-1.5">
+                <span id="ocrProgressStatus" class="flex items-center gap-1.5">
+                  <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
+                  Memproses OCR...
+                </span>
+                <span id="ocrProgressPct">0%</span>
+              </div>
+              <div class="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
+                <div id="ocrProgressBar" class="h-full bg-blue-600 rounded-full transition-all duration-200" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tips Card -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-start gap-2.5">
+            <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <i data-lucide="lightbulb" class="w-4 h-4"></i>
+            </div>
+            <div class="text-xs text-slate-600 leading-relaxed">
+              <p class="font-semibold text-slate-800 mb-1">Tips hasil scan lebih akurat</p>
+              <ul class="list-disc pl-4 space-y-0.5">
+                <li>Pastikan pencahayaan cukup terang dan teks tidak miring.</li>
+                <li>Aktifkan opsi <strong class="text-slate-700">Tingkatkan kontras</strong> untuk struk thermal yang pudar.</li>
+                <li>Semua pemrosesan berjalan langsung di browser Anda (tanpa unggah ke server).</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Results & Editable Excel Table -->
+      <section class="lg:col-span-7 flex flex-col gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+          <!-- Tabs -->
+          <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100 flex-wrap gap-2">
+            <div class="inline-flex bg-slate-100 p-1 rounded-xl">
+              <button id="tabResultTable" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition">
+                <i data-lucide="table-2" class="w-4 h-4 text-emerald-600"></i>
+                Tabel Export
+                <span id="tableBadge" class="ml-0.5 px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 text-emerald-700">0</span>
+              </button>
+              <button id="tabResultText" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition">
+                <i data-lucide="file-text" class="w-4 h-4 text-blue-600"></i>
+                Teks Mentah
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span id="ocrConfidenceBadge" class="hidden text-[11px] font-medium px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100">
+                Akurasi: --%
+              </span>
+              <button id="btnClearAll" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                Hapus
+              </button>
+            </div>
+          </div>
+
+          <!-- Raw Text Panel -->
+          <div id="panelResultText" class="hidden p-4 flex flex-col gap-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="text-xs text-slate-500">
+                <span id="charCount">0</span> karakter &middot; <span id="wordCount">0</span> kata
+              </div>
+              <div class="flex items-center gap-2">
+                <button id="btnCopyText" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 transition">
+                  <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                  Salin Teks
+                </button>
+                <button id="btnParseToTable" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition">
+                  <i data-lucide="table-properties" class="w-3.5 h-3.5"></i>
+                  Masukkan ke Tabel
+                </button>
+              </div>
+            </div>
+            <textarea id="rawTextArea" rows="12" placeholder="Hasil scan teks akan muncul di sini. Anda juga dapat menempelkan atau mengedit teks secara manual lalu klik 'Masukkan ke Tabel'..." class="w-full p-3.5 text-sm leading-relaxed font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 resize-y"></textarea>
+          </div>
+
+          <!-- Editable Table Panel -->
+          <div id="panelResultTable" class="p-4 flex flex-col gap-3">
+            <!-- Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="btnAddRow" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                  <i data-lucide="plus" class="w-3.5 h-3.5 text-blue-600"></i>
+                  Baris
+                </button>
+                <button id="btnAddCol" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                  <i data-lucide="columns-3" class="w-3.5 h-3.5 text-indigo-600"></i>
+                  Kolom
+                </button>
+                <button id="btnSaveHistory" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                  <i data-lucide="bookmark-plus" class="w-3.5 h-3.5 text-amber-600"></i>
+                  Simpan ke Riwayat
+                </button>
+              </div>
+              <div class="text-xs text-slate-500">
+                Klik sel atau judul kolom untuk mengedit
+              </div>
+            </div>
+
+            <!-- Table Container -->
+            <div class="border border-slate-200 rounded-xl overflow-hidden">
+              <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+                <table id="dataTable" class="w-full text-left border-collapse min-w-[460px]">
+                  <thead id="tableHead" class="bg-slate-50 border-b border-slate-200 sticky top-0 z-10"></thead>
+                  <tbody id="tableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+                </table>
+              </div>
+              <div id="tableEmptyState" class="py-12 px-4 text-center bg-white">
+                <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                  <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
+                </div>
+                <p class="text-sm font-medium text-slate-700 mb-1">Belum ada data di tabel</p>
+                <p class="text-xs text-slate-500 max-w-sm mx-auto mb-4">
+                  Scan teks menggunakan kamera atau unggah gambar, atau klik <strong class="text-slate-700">Contoh Struk</strong> untuk mencoba fitur OCR dan export .XLS.
+                </p>
+                <div class="flex items-center justify-center gap-2 flex-wrap">
+                  <button id="btnEmptyDemo" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                    Coba Contoh Struk
+                  </button>
+                  <button id="btnEmptyAddRow" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">
+                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                    Input Manual
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Export Bar -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+              <div class="flex-1 min-w-0">
+                <label for="exportFileName" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Nama File Export</label>
+                <input id="exportFileName" type="text" value="hasil_scan_teks" placeholder="hasil_scan_teks" class="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500" />
+              </div>
+              <div class="flex flex-wrap items-center gap-2 sm:pt-4">
+                <button id="btnExportXls" type="button" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition">
+                  <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                  Export .XLS
+                </button>
+                <button id="btnExportXlsx" type="button" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition">
+                  .XLSX
+                </button>
+                <button id="btnExportCsv" type="button" class="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition">
+                  .CSV
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- History Drawer / Modal -->
+  <div id="historyModal" class="hidden fixed inset-0 z-50 flex items-center justify-end bg-slate-900/40 backdrop-blur-[1px]">
+    <div class="bg-white w-full max-w-md h-full shadow-2xl flex flex-col">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+        <div class="flex items-center gap-2">
+          <i data-lucide="history" class="w-5 h-5 text-blue-600"></i>
+          <h2 class="text-base font-bold text-slate-900">Riwayat Scan</h2>
+        </div>
+        <button id="btnHistoryClose" type="button" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="historyList" class="flex-1 overflow-y-auto p-4 space-y-3"></div>
+      <div class="p-4 border-t border-slate-200 flex items-center justify-between gap-2 bg-slate-50">
+        <span class="text-xs text-slate-500">Tersimpan lokal di browser</span>
+        <button id="btnClearHistory" type="button" class="text-xs font-medium text-red-600 hover:underline">Hapus semua riwayat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-[1px]">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5">
+      <div class="flex items-start gap-3 mb-4">
+        <div class="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h3 id="confirmTitle" class="text-sm font-bold text-slate-900">Hapus Semua Data?</h3>
+          <p id="confirmMessage" class="text-xs text-slate-500 mt-1 leading-relaxed">Teks hasil scan dan semua baris pada tabel akan dikosongkan.</p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <button id="btnConfirmCancel" type="button" class="px-3.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition">Batal</button>
+        <button id="btnConfirmOk" type="button" class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-red-600 text-white hover:bg-red-700 transition">Ya, Hapus</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- Hidden working canvas for preprocessing/rotation -->
+  <canvas id="workCanvas" class="hidden"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'scanteks_history_v1';
+
+      // App State
+      const state = {
+        sourceTab: 'camera',
+        resultTab: 'table',
+        stream: null,
+        facingMode: 'environment',
+        currentImageDataUrl: null,
+        imageRotation: 0,
+        lastSourceLabel: 'Kamera',
+        isScanning: false,
+        rawText: '',
+        confidence: null,
+        headers: ['Item / Teks', 'Nilai / Harga', 'Keterangan'],
+        rows: [],
+        history: [],
+        pendingConfirmAction: null
+      };
+
+      // DOM Helpers
+      const $ = (id) => document.getElementById(id);
+
+      const els = {
+        rowCountTop: $('rowCountTop'),
+        historyCount: $('historyCount'),
+        tableBadge: $('tableBadge'),
+        tabSourceCamera: $('tabSourceCamera'),
+        tabSourceUpload: $('tabSourceUpload'),
+        panelSourceCamera: $('panelSourceCamera'),
+        panelSourceUpload: $('panelSourceUpload'),
+        cameraVideo: $('cameraVideo'),
+        previewCanvas: $('previewCanvas'),
+        cameraOverlay: $('cameraOverlay'),
+        cameraPlaceholder: $('cameraPlaceholder'),
+        cameraStatusText: $('cameraStatusText'),
+        btnStartCamera: $('btnStartCamera'),
+        btnCaptureScan: $('btnCaptureScan'),
+        btnSwitchCamera: $('btnSwitchCamera'),
+        btnStopCamera: $('btnStopCamera'),
+        dropZone: $('dropZone'),
+        fileInput: $('fileInput'),
+        uploadPreviewWrap: $('uploadPreviewWrap'),
+        uploadPreviewImg: $('uploadPreviewImg'),
+        ocrLang: $('ocrLang'),
+        parseMode: $('parseMode'),
+        chkEnhance: $('chkEnhance'),
+        btnRotateLeft: $('btnRotateLeft'),
+        btnRotateRight: $('btnRotateRight'),
+        btnResetImage: $('btnResetImage'),
+        btnRunOcr: $('btnRunOcr'),
+        ocrProgressWrap: $('ocrProgressWrap'),
+        ocrProgressStatus: $('ocrProgressStatus'),
+        ocrProgressPct: $('ocrProgressPct'),
+        ocrProgressBar: $('ocrProgressBar'),
+        tabResultTable: $('tabResultTable'),
+        tabResultText: $('tabResultText'),
+        panelResultTable: $('panelResultTable'),
+        panelResultText: $('panelResultText'),
+        ocrConfidenceBadge: $('ocrConfidenceBadge'),
+        rawTextArea: $('rawTextArea'),
+        charCount: $('charCount'),
+        wordCount: $('wordCount'),
+        btnCopyText: $('btnCopyText'),
+        btnParseToTable: $('btnParseToTable'),
+        tableHead: $('tableHead'),
+        tableBody: $('tableBody'),
+        tableEmptyState: $('tableEmptyState'),
+        btnAddRow: $('btnAddRow'),
+        btnAddCol: $('btnAddCol'),
+        btnSaveHistory: $('btnSaveHistory'),
+        btnClearAll: $('btnClearAll'),
+        exportFileName: $('exportFileName'),
+        btnExportXls: $('btnExportXls'),
+        btnExportXlsx: $('btnExportXlsx'),
+        btnExportCsv: $('btnExportCsv'),
+        btnExportQuick: $('btnExportQuick'),
+        btnLoadDemo: $('btnLoadDemo'),
+        btnEmptyDemo: $('btnEmptyDemo'),
+        btnEmptyAddRow: $('btnEmptyAddRow'),
+        btnHistoryOpen: $('btnHistoryOpen'),
+        btnHistoryClose: $('btnHistoryClose'),
+        historyModal: $('historyModal'),
+        historyList: $('historyList'),
+        btnClearHistory: $('btnClearHistory'),
+        confirmModal: $('confirmModal'),
+        confirmTitle: $('confirmTitle'),
+        confirmMessage: $('confirmMessage'),
+        btnConfirmCancel: $('btnConfirmCancel'),
+        btnConfirmOk: $('btnConfirmOk'),
+        toastContainer: $('toastContainer'),
+        workCanvas: $('workCanvas')
+      };
+
+      // Toast Notification
+      function showToast(message, type = 'info') {
+        const colors = {
+          success: 'bg-emerald-600 text-white border-emerald-700',
+          error: 'bg-red-600 text-white border-red-700',
+          warning: 'bg-amber-500 text-white border-amber-600',
+          info: 'bg-slate-900 text-white border-slate-800'
+        };
+        const icons = {
+          success: 'check-circle-2',
+          error: 'alert-circle',
+          warning: 'alert-triangle',
+          info: 'info'
+        };
+        const toast = document.createElement('div');
+        toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-lg text-xs sm:text-sm font-medium transition-all duration-200 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+        toast.innerHTML = `<i data-lucide="${icons[type] || 'info'}" class="w-4 h-4 shrink-0"></i><span class="leading-snug">${escapeHtml(message)}</span>`;
+        els.toastContainer.appendChild(toast);
+        if (window.lucide) lucide.createIcons({ nodes: [toast] });
+
+        requestAnimationFrame(() => {
+          toast.classList.remove('translate-y-2', 'opacity-0');
+        });
+        setTimeout(() => {
+          toast.classList.add('translate-y-2', 'opacity-0');
+          setTimeout(() => toast.remove(), 220);
+        }, 3200);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+      }
+
+      // Confirmation Modal
+      function openConfirm(title, message, onConfirm) {
+        els.confirmTitle.textContent = title;
+        els.confirmMessage.textContent = message;
+        state.pendingConfirmAction = onConfirm;
+        els.confirmModal.classList.remove('hidden');
+      }
+      function closeConfirm() {
+        els.confirmModal.classList.add('hidden');
+        state.pendingConfirmAction = null;
+      }
+
+      // Local Storage (safe)
+      function loadHistory() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) state.history = parsed.slice(0, 30);
+          }
+        } catch (err) {
+          state.history = [];
+        }
+        renderHistory();
+      }
+
+      function persistHistory() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.history.slice(0, 30)));
+        } catch (err) {
+          // ignore storage quota/sandbox restrictions
+        }
+      }
+
+      function formatNow() {
+        try {
+          return new Date().toLocaleString('id-ID', {
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+        } catch (e) {
+          return new Date().toISOString().slice(0, 16).replace('T', ' ');
+        }
+      }
+
+      // Tabs
+      function switchSourceTab(tab) {
+        state.sourceTab = tab;
+        const isCam = tab === 'camera';
+        els.panelSourceCamera.classList.toggle('hidden', !isCam);
+        els.panelSourceUpload.classList.toggle('hidden', isCam);
+
+        els.tabSourceCamera.className = isCam
+          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition'
+          : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition';
+
+        els.tabSourceUpload.className = !isCam
+          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition'
+          : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition';
+      }
+
+      function switchResultTab(tab) {
+        state.resultTab = tab;
+        const isTable = tab === 'table';
+        els.panelResultTable.classList.toggle('hidden', !isTable);
+        els.panelResultText.classList.toggle('hidden', isTable);
+
+        els.tabResultTable.className = isTable
+          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition'
+          : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition';
+
+        els.tabResultText.className = !isTable
+          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-white text-slate-900 shadow-sm transition'
+          : 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 transition';
+      }
+
+      // Camera Controls
+      async function startCamera() {
+        stopCamera();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          els.cameraStatusText.textContent = 'Browser ini tidak mendukung akses kamera langsung. Silakan gunakan tab Unggah Gambar.';
+          showToast('Kamera tidak tersedia di perangkat ini. Gunakan unggah gambar.', 'warning');
+          return;
+        }
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: state.facingMode },
+              width: { ideal: 1280 },
+              height: { ideal: 720 }
+            },
+            audio: false
+          });
+          state.stream = stream;
+          els.cameraVideo.srcObject = stream;
+          els.cameraVideo.classList.remove('hidden');
+          els.previewCanvas.classList.add('hidden');
+          els.cameraPlaceholder.classList.add('hidden');
+          els.cameraOverlay.classList.remove('hidden');
+
+          els.btnStartCamera.classList.add('hidden');
+          els.btnCaptureScan.classList.remove('hidden');
+          els.btnSwitchCamera.classList.remove('hidden');
+          els.btnStopCamera.classList.remove('hidden');
+          showToast('Kamera aktif. Arahkan ke teks lalu tekan Foto & Scan.', 'success');
+        } catch (err) {
+          let msg = 'Izin kamera ditolak atau tidak ditemukan. Silakan unggah gambar sebagai alternatif.';
+          if (err && err.name === 'NotAllowedError') {
+            msg = 'Izin akses kamera ditolak. Izinkan kamera di pengaturan browser atau gunakan tab Unggah Gambar.';
+          } else if (err && err.name === 'NotFoundError') {
+            msg = 'Perangkat kamera tidak ditemukan. Gunakan tab Unggah Gambar atau Contoh Struk.';
+          }
+          els.cameraStatusText.textContent = msg;
+          showToast(msg, 'error');
+        }
+      }
+
+      function stopCamera() {
+        if (state.stream) {
+          state.stream.getTracks().forEach((t) => t.stop());
+          state.stream = null;
+        }
+        els.cameraVideo.srcObject = null;
+        els.cameraVideo.classList.add('hidden');
+        els.cameraOverlay.classList.add('hidden');
+        els.btnCaptureScan.classList.add('hidden');
+        els.btnSwitchCamera.classList.add('hidden');
+        els.btnStopCamera.classList.add('hidden');
+        els.btnStartCamera.classList.remove('hidden');
+
+        if (!state.currentImageDataUrl) {
+          els.cameraPlaceholder.classList.remove('hidden');
+          els.previewCanvas.classList.add('hidden');
+        }
+      }
+
+      function updateImageControlsState() {
+        const hasImg = Boolean(state.currentImageDataUrl);
+        els.btnRunOcr.disabled = !hasImg || state.isScanning;
+        els.btnRotateLeft.disabled = !hasImg;
+        els.btnRotateRight.disabled = !hasImg;
+        els.btnResetImage.disabled = !hasImg;
+      }
+
+      function captureFrameAndScan() {
+        if (!state.stream || !els.cameraVideo.videoWidth) {
+          showToast('Kamera belum siap. Tunggu sebentar lalu coba lagi.', 'warning');
+          return;
+        }
+        const vw = els.cameraVideo.videoWidth;
+        const vh = els.cameraVideo.videoHeight;
+        els.workCanvas.width = vw;
+        els.workCanvas.height = vh;
+        const ctx = els.workCanvas.getContext('2d');
+        ctx.drawImage(els.cameraVideo, 0, 0, vw, vh);
+
+        const dataUrl = els.workCanvas.toDataURL('image/png');
+        state.currentImageDataUrl = dataUrl;
+        state.imageRotation = 0;
+        state.lastSourceLabel = 'Kamera';
+
+        stopCamera();
+        renderPreviewCanvas();
+        updateImageControlsState();
+        runOcr();
+      }
+
+      function renderPreviewCanvas() {
+        if (!state.currentImageDataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          const rot = ((state.imageRotation % 360) + 360) % 360;
+          const isQuarter = rot === 90 || rot === 270;
+          const cw = isQuarter ? img.height : img.width;
+          const ch = isQuarter ? img.width : img.height;
+
+          // Update camera-side preview canvas
+          els.previewCanvas.width = cw;
+          els.previewCanvas.height = ch;
+          const pctx = els.previewCanvas.getContext('2d');
+          pctx.clearRect(0, 0, cw, ch);
+          pctx.save();
+          pctx.translate(cw / 2, ch / 2);
+          pctx.rotate((rot * Math.PI) / 180);
+          pctx.drawImage(img, -img.width / 2, -img.height / 2);
+          pctx.restore();
+
+          if (state.sourceTab === 'camera') {
+            els.cameraPlaceholder.classList.add('hidden');
+            els.previewCanvas.classList.remove('hidden');
+          }
+
+          // Update upload-side preview image too
+          els.uploadPreviewImg.src = els.previewCanvas.toDataURL('image/png');
+          els.uploadPreviewWrap.classList.remove('hidden');
+        };
+        img.src = state.currentImageDataUrl;
+      }
+
+      function loadImageFile(file) {
+        if (!file || !file.type.startsWith('image/')) {
+          showToast('File harus berupa gambar (JPG, PNG, atau WebP).', 'error');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          state.currentImageDataUrl = e.target.result;
+          state.imageRotation = 0;
+          state.lastSourceLabel = file.name || 'Unggahan';
+          switchSourceTab('upload');
+          renderPreviewCanvas();
+          updateImageControlsState();
+          showToast('Gambar siap. Klik "Scan Teks Sekarang" untuk memproses.', 'success');
+        };
+        reader.readAsDataURL(file);
+      }
+
+      function resetImage() {
+        state.currentImageDataUrl = null;
+        state.imageRotation = 0;
+        els.fileInput.value = '';
+        els.uploadPreviewWrap.classList.add('hidden');
+        els.uploadPreviewImg.src = '';
+        els.previewCanvas.classList.add('hidden');
+        if (!state.stream) {
+          els.cameraPlaceholder.classList.remove('hidden');
+        }
+        updateImageControlsState();
+      }
+
+      // Generate a crisp Indonesian receipt sample on canvas for 1-click testing
+      function loadDemoReceipt() {
+        const c = document.createElement('canvas');
+        c.width = 720;
+        c.height = 680;
+        const ctx = c.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        // Subtle border
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(24, 24, c.width - 48, c.height - 48);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 34px Arial, sans-serif';
+        ctx.fillText('TOKO NUSANTARA JAYA', c.width / 2, 95);
+        ctx.font = '20px Arial, sans-serif';
+        ctx.fillStyle = '#334155';
+        ctx.fillText('Jl. Sudirman No. 45, Padang', c.width / 2, 130);
+        ctx.fillText('Nota: 2026-1226-084', c.width / 2, 160);
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(60, 190);
+        ctx.lineTo(c.width - 60, 190);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const items = [
+          ['Kopi Arabika 250g', '45000'],
+          ['Gula Aren Organik', '28000'],
+          ['Susu UHT Full Cream', '19500'],
+          ['Roti Gandum Tawar', '22000'],
+          ['Teh Melati Kotak', '14500'],
+          ['Air Mineral 1.5L', '6000']
+        ];
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 26px Courier New, monospace';
+        let y = 250;
+        items.forEach(([name, price]) => {
+          ctx.fillText(name, 70, y);
+          ctx.textAlign = 'right';
+          ctx.fillText(price, c.width - 70, y);
+          ctx.textAlign = 'left';
+          y += 52;
+        });
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(60, y - 10);
+        ctx.lineTo(c.width - 60, y - 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = 'bold 30px Courier New, monospace';
+        ctx.fillText('TOTAL BELANJA', 70, y + 40);
+        ctx.textAlign = 'right';
+        ctx.fillText('135000', c.width - 70, y + 40);
+
+        state.currentImageDataUrl = c.toDataURL('image/png');
+        state.imageRotation = 0;
+        state.lastSourceLabel = 'Contoh Struk';
+        stopCamera();
+        switchSourceTab('upload');
+        renderPreviewCanvas();
+        updateImageControlsState();
+        showToast('Contoh struk dimuat. Memulai scan OCR...', 'info');
+        setTimeout(() => runOcr(), 250);
+      }
+
+      // Prepare preprocessed canvas image for Tesseract
+      function buildOcrInputCanvas() {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const rot = ((state.imageRotation % 360) + 360) % 360;
+            const isQuarter = rot === 90 || rot === 270;
+            const cw = isQuarter ? img.height : img.width;
+            const ch = isQuarter ? img.width : img.height;
+
+            const canvas = els.workCanvas;
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext('2d');
+            ctx.save();
+            ctx.translate(cw / 2, ch / 2);
+            ctx.rotate((rot * Math.PI) / 180);
+            ctx.drawImage(img, -img.width / 2, -img.height / 2);
+            ctx.restore();
+
+            if (els.chkEnhance.checked) {
+              const imageData = ctx.getImageData(0, 0, cw, ch);
+              const d = imageData.data;
+              const contrast = 1.45;
+              const intercept = 128 * (1 - contrast);
+              for (let i = 0; i < d.length; i += 4) {
+                const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                let val = gray * contrast + intercept;
+                if (val < 0) val = 0;
+                if (val > 255) val = 255;
+                d[i] = val;
+                d[i + 1] = val;
+                d[i + 2] = val;
+              }
+              ctx.putImageData(imageData, 0, 0);
+            }
+            resolve(canvas);
+          };
+          img.onerror = reject;
+          img.src = state.currentImageDataUrl;
+        });
+      }
+
+      // OCR Runner
+      function setProgress(pct, label) {
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        els.ocrProgressBar.style.width = `${clamped}%`;
+        els.ocrProgressPct.textContent = `${clamped}%`;
+        if (label) {
+          els.ocrProgressStatus.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>${escapeHtml(label)}</span>`;
+          if (window.lucide) lucide.createIcons({ nodes: [els.ocrProgressStatus] });
+        }
+      }
+
+      async function runOcr() {
+        if (!state.currentImageDataUrl || state.isScanning) return;
+        if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') {
+          showToast('Pustaka OCR (Tesseract.js) belum termuat. Periksa koneksi internet Anda.', 'error');
+          return;
+        }
+
+        state.isScanning = true;
+        updateImageControlsState();
+        els.ocrProgressWrap.classList.remove('hidden');
+        setProgress(5, 'Menyiapkan gambar...');
+
+        let worker = null;
+        try {
+          const lang = els.ocrLang.value || 'ind+eng';
+          const inputCanvas = await buildOcrInputCanvas();
+
+          const statusMap = {
+            'loading tesseract core': 'Memuat mesin OCR...',
+            'initializing tesseract': 'Menginisialisasi OCR...',
+            'loading language traineddata': `Mengunduh model bahasa (${lang})...`,
+            'initializing api': 'Menyiapkan pengenalan teks...',
+            'recognizing text': 'Membaca teks dari gambar...'
+          };
+
+          worker = await Tesseract.createWorker(lang, 1, {
+            logger: (m) => {
+              const label = statusMap[m.status] || 'Memproses OCR...';
+              const p = typeof m.progress === 'number' ? m.progress * 100 : 10;
+              setProgress(p, label);
+            }
+          });
+
+          const { data } = await worker.recognize(inputCanvas);
+          await worker.terminate();
+          worker = null;
+
+          const text = (data.text || '').trim();
+          const conf = typeof data.confidence === 'number' ? Math.round(data.confidence) : null;
+
+          state.rawText = text;
+          state.confidence = conf;
+          els.rawTextArea.value = text;
+          updateTextStats();
+
+          if (conf !== null) {
+            els.ocrConfidenceBadge.textContent = `Akurasi: ${conf}%`;
+            els.ocrConfidenceBadge.classList.remove('hidden');
+          }
+
+          if (!text) {
+            showToast('Tidak ada teks yang terbaca. Coba dekatkan kamera atau tingkatkan pencahayaan.', 'warning');
+          } else {
+            parseTextIntoTable(text, els.parseMode.value, true);
+            saveSnapshotToHistory(text);
+            showToast('Teks berhasil dipindai dan dimasukkan ke tabel!', 'success');
+          }
+        } catch (err) {
+          console.error('OCR Error:', err);
+          showToast('Gagal memproses OCR. Pastikan koneksi internet aktif untuk memuat data bahasa.', 'error');
+        } finally {
+          if (worker) {
+            try { await worker.terminate(); } catch (_) {}
+          }
+          state.isScanning = false;
+          updateImageControlsState();
+          setTimeout(() => {
+            els.ocrProgressWrap.classList.add('hidden');
+          }, 800);
+        }
+      }
+
+      // Text Stats
+      function updateTextStats() {
+        const val = els.rawTextArea.value || '';
+        els.charCount.textContent = val.length.toLocaleString('id-ID');
+        const words = val.trim() ? val.trim().split(/\s+/).length : 0;
+        els.wordCount.textContent = words.toLocaleString('id-ID');
+      }
+
+      // Parsing Raw Text to Structured Table
+      function parseTextIntoTable(text, mode, append = false) {
+        const lines = (text || '')
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0);
+
+        if (lines.length === 0) {
+          showToast('Teks masih kosong untuk dimasukkan ke tabel.', 'warning');
+          return;
+        }
+
+        const timeLabel = formatNow();
+        let newHeaders = state.headers;
+        let newRows = [];
+
+        if (mode === 'line') {
+          if (!append || state.rows.length === 0) {
+            newHeaders = ['Teks Hasil Scan', 'Waktu Scan', 'Sumber'];
+          }
+          newRows = lines.map((line) => [line, timeLabel, state.lastSourceLabel]);
+        } else if (mode === 'delimiter') {
+          let maxCols = 1;
+          const splitRows = lines.map((line) => {
+            const parts = line.split(/\t|;|,|\s{2,}/).map((p) => p.trim());
+            if (parts.length > maxCols) maxCols = parts.length;
+            return parts;
+          });
+          maxCols = Math.min(maxCols, 8);
+          if (!append || state.rows.length === 0) {
+            newHeaders = Array.from({ length: maxCols }, (_, idx) => `Kolom ${idx + 1}`);
+          }
+          newRows = splitRows.map((parts) => {
+            const row = [];
+            for (let i = 0; i < newHeaders.length; i++) {
+              row.push(parts[i] || '');
+            }
+            return row;
+          });
+        } else {
+          // Receipt / Item-Price auto mode
+          if (!append || state.rows.length === 0) {
+            newHeaders = ['Item / Teks', 'Nilai / Harga', 'Keterangan'];
+          }
+          newRows = lines.map((line) => {
+            // Match trailing price/number like "45000", "45.000", "Rp 45.000", "19,500"
+            const m = line.match(/^(.*?)\s+(?:Rp\.?\s*)?([0-9][0-9.,]*)$/i);
+            if (m && m[1].trim().length >= 2) {
+              return [m[1].trim(), m[2].replace(/[^\d.,]/g, ''), state.lastSourceLabel];
+            }
+            // Match colon key: value
+            const c = line.match(/^([^:]{2,30}):\s*(.+)$/);
+            if (c) {
+              return [c[1].trim(), c[2].trim(), state.lastSourceLabel];
+            }
+            return [line, '', state.lastSourceLabel];
+          });
+        }
+
+        if (append && state.rows.length > 0 && newHeaders.length === state.headers.length) {
+          state.rows = state.rows.concat(newRows);
+        } else {
+          state.headers = newHeaders;
+          state.rows = newRows;
+        }
+
+        renderTable();
+        switchResultTab('table');
+      }
+
+      // Render Editable Table
+      function renderTable() {
+        const count = state.rows.length;
+        els.rowCountTop.textContent = count;
+        els.tableBadge.textContent = count;
+
+        // Headers
+        const trHead = document.createElement('tr');
+        const thNo = document.createElement('th');
+        thNo.className = 'w-11 px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 text-center';
+        thNo.textContent = '#';
+        trHead.appendChild(thNo);
+
+        state.headers.forEach((h, colIdx) => {
+          const th = document.createElement('th');
+          th.className = 'px-2 py-2 min-w-[120px]';
+          const wrap = document.createElement('div');
+          wrap.className = 'flex items-center gap-1';
+
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.value = h;
+          inp.className = 'w-full bg-transparent text-xs font-semibold text-slate-700 px-1.5 py-1 rounded hover:bg-slate-200/60 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30';
+          inp.addEventListener('change', (e) => {
+            state.headers[colIdx] = e.target.value.trim() || `Kolom ${colIdx + 1}`;
+            e.target.value = state.headers[colIdx];
+          });
+
+          wrap.appendChild(inp);
+          if (state.headers.length > 1) {
+            const delColBtn = document.createElement('button');
+            delColBtn.type = 'button';
+            delColBtn.title = 'Hapus kolom';
+            delColBtn.className = 'p-0.5 text-slate-400 hover:text-red-600 rounded transition shrink-0';
+            delColBtn.innerHTML = '<i data-lucide="x" class="w-3 h-3"></i>';
+            delColBtn.addEventListener('click', () => {
+              state.headers.splice(colIdx, 1);
+              state.rows.forEach((r) => r.splice(colIdx, 1));
+              renderTable();
+            });
+            wrap.appendChild(delColBtn);
+          }
+
+          th.appendChild(wrap);
+          trHead.appendChild(th);
+        });
+
+        const thAct = document.createElement('th');
+        thAct.className = 'w-10 px-2 py-2';
+        trHead.appendChild(thAct);
+
+        els.tableHead.innerHTML = '';
+        els.tableHead.appendChild(trHead);
+
+        // Rows
+        els.tableBody.innerHTML = '';
+        els.tableEmptyState.classList.toggle('hidden', count > 0);
+
+        state.rows.forEach((row, rowIdx) => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50/80 transition-colors';
+
+          const tdNo = document.createElement('td');
+          tdNo.className = 'px-3 py-2 text-xs text-slate-400 text-center font-medium';
+          tdNo.textContent = rowIdx + 1;
+          tr.appendChild(tdNo);
+
+          state.headers.forEach((_, colIdx) => {
+            const td = document.createElement('td');
+            td.className = 'px-2 py-1.5';
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.value = row[colIdx] ?? '';
+            inp.className = 'w-full bg-transparent text-xs sm:text-sm text-slate-800 px-1.5 py-1.5 rounded-lg hover:bg-slate-100/80 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30';
+            inp.addEventListener('input', (e) => {
+              state.rows[rowIdx][colIdx] = e.target.value;
+            });
+            td.appendChild(inp);
+            tr.appendChild(td);
+          });
+
+          const tdDel = document.createElement('td');
+          tdDel.className = 'px-2 py-1.5 text-center';
+          const btnDel = document.createElement('button');
+          btnDel.type = 'button';
+          btnDel.title = 'Hapus baris';
+          btnDel.className = 'p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition';
+          btnDel.innerHTML = '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>';
+          btnDel.addEventListener('click', () => {
+            state.rows.splice(rowIdx, 1);
+            renderTable();
+          });
+          tdDel.appendChild(btnDel);
+          tr.appendChild(tdDel);
+
+          els.tableBody.appendChild(tr);
+        });
+
+        if (window.lucide) lucide.createIcons({ nodes: [els.tableHead, els.tableBody] });
+      }
+
+      // History Functions
+      function saveSnapshotToHistory(snippetText) {
+        const text = (snippetText || els.rawTextArea.value || '').trim();
+        if (!text && state.rows.length === 0) {
+          showToast('Belum ada data untuk disimpan ke riwayat.', 'warning');
+          return;
+        }
+        const entry = {
+          id: Date.now(),
+          timestamp: formatNow(),
+          source: state.lastSourceLabel,
+          snippet: text ? text.slice(0, 120) : `${state.rows.length} baris data`,
+          rawText: text,
+          headers: JSON.parse(JSON.stringify(state.headers)),
+          rows: JSON.parse(JSON.stringify(state.rows))
+        };
+        state.history.unshift(entry);
+        state.history = state.history.slice(0, 30);
+        persistHistory();
+        renderHistory();
+      }
+
+      function renderHistory() {
+        els.historyCount.textContent = state.history.length;
+        if (state.history.length === 0) {
+          els.historyList.innerHTML = `
+            <div class="text-center py-12 text-slate-400">
+              <i data-lucide="clock" class="w-8 h-8 mx-auto mb-2 opacity-60"></i>
+              <p class="text-xs">Belum ada riwayat scan yang tersimpan.</p>
+            </div>
+          `;
+          if (window.lucide) lucide.createIcons({ nodes: [els.historyList] });
+          return;
+        }
+
+        els.historyList.innerHTML = '';
+        state.history.forEach((item) => {
+          const card = document.createElement('div');
+          card.className = 'p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-white transition flex flex-col gap-2';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span class="font-semibold text-slate-700">${escapeHtml(item.source || 'Scan')}</span>
+              <span>${escapeHtml(item.timestamp || '')}</span>
+            </div>
+            <p class="text-xs text-slate-700 line-clamp-2 font-mono">${escapeHtml(item.snippet || '')}</p>
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-[11px] text-emerald-700 font-medium">${(item.rows || []).length} baris tabel</span>
+              <div class="flex items-center gap-1.5">
+                <button data-act="restore" type="button" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition">Muat</button>
+                <button data-act="del" type="button" class="p-1 text-slate-400 hover:text-red-600 rounded transition">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+          `;
+          card.querySelector('[data-act="restore"]').addEventListener('click', () => {
+            state.rawText = item.rawText || '';
+            els.rawTextArea.value = state.rawText;
+            state.headers = Array.isArray(item.headers) && item.headers.length ? [...item.headers] : ['Item / Teks', 'Nilai / Harga', 'Keterangan'];
+            state.rows = Array.isArray(item.rows) ? item.rows.map((r) => [...r]) : [];
+            updateTextStats();
+            renderTable();
+            els.historyModal.classList.add('hidden');
+            showToast('Data riwayat berhasil dimuat kembali.', 'success');
+          });
+          card.querySelector('[data-act="del"]').addEventListener('click', () => {
+            state.history = state.history.filter((h) => h.id !== item.id);
+            persistHistory();
+            renderHistory();
+          });
+          els.historyList.appendChild(card);
+        });
+        if (window.lucide) lucide.createIcons({ nodes: [els.historyList] });
+      }
+
+      // Copy Text Helper
+      function copyText() {
+        const text = els.rawTextArea.value || '';
+        if (!text.trim()) {
+          showToast('Tidak ada teks untuk disalin.', 'warning');
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+            .then(() => showToast('Teks berhasil disalin ke clipboard.', 'success'))
+            .catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Teks berhasil disalin ke clipboard.', 'success');
+        } catch (err) {
+          showToast('Gagal menyalin teks. Silakan salin manual.', 'error');
+        }
+        ta.remove();
+      }
+
+      // Export Helpers (.xls, .xlsx, .csv)
+      function getCleanExportData() {
+        if (state.rows.length === 0) {
+          const raw = (els.rawTextArea.value || '').trim();
+          if (raw) {
+            parseTextIntoTable(raw, els.parseMode.value, false);
+          }
+        }
+        if (state.rows.length === 0) {
+          showToast('Tabel masih kosong. Scan teks atau tambahkan baris terlebih dahulu.', 'warning');
+          return null;
+        }
+        const safeName = (els.exportFileName.value || 'hasil_scan_teks')
+          .trim()
+          .replace(/[^\w\-]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'hasil_scan_teks';
+
+        const aoa = [
+          ['No', ...state.headers],
+          ...state.rows.map((r, idx) => [idx + 1, ...state.headers.map((_, cIdx) => r[cIdx] ?? '')])
+        ];
+        return { aoa, safeName };
+      }
+
+      function exportSpreadsheet(format) {
+        const payload = getCleanExportData();
+        if (!payload) return;
+        const { aoa, safeName } = payload;
+
+        if (format === 'csv') {
+          const csvContent = aoa
+            .map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+            .join('\r\n');
+          const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+          triggerDownload(blob, `${safeName}.csv`);
+          showToast(`Berhasil mengunduh ${safeName}.csv`, 'success');
+          return;
+        }
+
+        if (window.XLSX && typeof window.XLSX.utils !== 'undefined') {
+          try {
+            const ws = XLSX.utils.aoa_to_sheet(aoa);
+            // Auto-fit column widths
+            ws['!cols'] = aoa[0].map((_, colIdx) => {
+              let maxLen = 10;
+              aoa.forEach((row) => {
+                const len = String(row[colIdx] ?? '').length;
+                if (len > maxLen) maxLen = len;
+              });
+              return { wch: Math.min(maxLen + 3, 50) };
+            });
+
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Hasil Scan');
+
+            if (format === 'xls') {
+              XLSX.writeFile(wb, `${safeName}.xls`, { bookType: 'biff8' });
+              showToast(`Berhasil export ${safeName}.xls`, 'success');
+            } else {
+              XLSX.writeFile(wb, `${safeName}.xlsx`, { bookType: 'xlsx' });
+              showToast(`Berhasil export ${safeName}.xlsx`, 'success');
+            }
+            return;
+          } catch (err) {
+            console.error('XLSX export error:', err);
+          }
+        }
+
+        // Fallback HTML-table XLS export if SheetJS is unavailable
+        if (format === 'xls') {
+          const rowsHtml = aoa
+            .map((row, rIdx) => {
+              const tag = rIdx === 0 ? 'th' : 'td';
+              return `<tr>${row.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join('')}</tr>`;
+            })
+            .join('');
+          const html = `
+            <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+            <head><meta charset="UTF-8" /></head>
+            <body><table border="1">${rowsHtml}</table></body>
+            </html>`;
+          const blob = new Blob(['\uFEFF' + html], { type: 'application/vnd.ms-excel' });
+          triggerDownload(blob, `${safeName}.xls`);
+          showToast(`Berhasil export ${safeName}.xls`, 'success');
+        } else {
+          showToast('Pustaka Excel tidak termuat. Gunakan export .XLS atau .CSV.', 'error');
+        }
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          a.remove();
+          URL.revokeObjectURL(url);
+        }, 500);
+      }
+
+      // Wire Event Listeners
+      els.tabSourceCamera.addEventListener('click', () => switchSourceTab('camera'));
+      els.tabSourceUpload.addEventListener('click', () => switchSourceTab('upload'));
+      els.tabResultTable.addEventListener('click', () => switchResultTab('table'));
+      els.tabResultText.addEventListener('click', () => switchResultTab('text'));
+
+      els.btnStartCamera.addEventListener('click', startCamera);
+      els.btnStopCamera.addEventListener('click', stopCamera);
+      els.btnSwitchCamera.addEventListener('click', () => {
+        state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+        startCamera();
+      });
+      els.btnCaptureScan.addEventListener('click', captureFrameAndScan);
+
+      els.dropZone.addEventListener('click', () => els.fileInput.click());
+      els.fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) loadImageFile(e.target.files[0]);
+      });
+
+      ['dragenter', 'dragover'].forEach((evt) => {
+        els.dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          els.dropZone.classList.add('drop-active');
+        });
+      });
+      ['dragleave', 'drop'].forEach((evt) => {
+        els.dropZone.addEventListener(evt, (e) => {
+          e.preventDefault();
+          els.dropZone.classList.remove('drop-active');
+        });
+      });
+      els.dropZone.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadImageFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      els.btnRotateLeft.addEventListener('click', () => {
+        if (!state.currentImageDataUrl) return;
+        state.imageRotation -= 90;
+        renderPreviewCanvas();
+      });
+      els.btnRotateRight.addEventListener('click', () => {
+        if (!state.currentImageDataUrl) return;
+        state.imageRotation += 90;
+        renderPreviewCanvas();
+      });
+      els.btnResetImage.addEventListener('click', resetImage);
+      els.btnRunOcr.addEventListener('click', runOcr);
+
+      els.btnLoadDemo.addEventListener('click', loadDemoReceipt);
+      els.btnEmptyDemo.addEventListener('click', loadDemoReceipt);
+      els.btnEmptyAddRow.addEventListener('click', () => {
+        state.rows.push(state.headers.map(() => ''));
+        renderTable();
+      });
+
+      els.rawTextArea.addEventListener('input', () => {
+        state.rawText = els.rawTextArea.value;
+        updateTextStats();
+      });
+      els.btnCopyText.addEventListener('click', copyText);
+      els.btnParseToTable.addEventListener('click', () => {
+        parseTextIntoTable(els.rawTextArea.value, els.parseMode.value, false);
+        showToast('Teks berhasil dikonversi ke tabel.', 'success');
+      });
+
+      els.btnAddRow.addEventListener('click', () => {
+        state.rows.push(state.headers.map(() => ''));
+        renderTable();
+      });
+      els.btnAddCol.addEventListener('click', () => {
+        if (state.headers.length >= 10) {
+          showToast('Maksimal 10 kolom agar file tetap rapi.', 'warning');
+          return;
+        }
+        state.headers.push(`Kolom ${state.headers.length + 1}`);
+        state.rows.forEach((r) => r.push(''));
+        renderTable();
+      });
+
+      els.btnSaveHistory.addEventListener('click', () => {
+        saveSnapshotToHistory(els.rawTextArea.value);
+        showToast('Tersimpan ke Riwayat Scan.', 'success');
+      });
+
+      els.btnClearAll.addEventListener('click', () => {
+        if (state.rows.length === 0 && !els.rawTextArea.value.trim()) {
+          showToast('Tidak ada data untuk dihapus.', 'info');
+          return;
+        }
+        openConfirm(
+          'Hapus Semua Data?',
+          'Teks hasil scan dan seluruh baris pada tabel akan dikosongkan. Riwayat yang sudah disimpan tidak akan terhapus.',
+          () => {
+            state.rawText = '';
+            state.rows = [];
+            state.confidence = null;
+            els.rawTextArea.value = '';
+            els.ocrConfidenceBadge.classList.add('hidden');
+            updateTextStats();
+            renderTable();
+            showToast('Semua data telah dikosongkan.', 'info');
+          }
+        );
+      });
+
+      els.btnConfirmCancel.addEventListener('click', closeConfirm);
+      els.btnConfirmOk.addEventListener('click', () => {
+        const fn = state.pendingConfirmAction;
+        closeConfirm();
+        if (typeof fn === 'function') fn();
+      });
+
+      els.btnExportXls.addEventListener('click', () => exportSpreadsheet('xls'));
+      els.btnExportQuick.addEventListener('click', () => exportSpreadsheet('xls'));
+      els.btnExportXlsx.addEventListener('click', () => exportSpreadsheet('xlsx'));
+      els.btnExportCsv.addEventListener('click', () => exportSpreadsheet('csv'));
+
+      els.btnHistoryOpen.addEventListener('click', () => els.historyModal.classList.remove('hidden'));
+      els.btnHistoryClose.addEventListener('click', () => els.historyModal.classList.add('hidden'));
+      els.historyModal.addEventListener('click', (e) => {
+        if (e.target === els.historyModal) els.historyModal.classList.add('hidden');
+      });
+      els.btnClearHistory.addEventListener('click', () => {
+        if (state.history.length === 0) return;
+        openConfirm('Hapus Semua Riwayat?', 'Semua riwayat scan yang tersimpan lokal di browser akan dihapus permanen.', () => {
+          state.history = [];
+          persistHistory();
+          renderHistory();
+          showToast('Riwayat scan telah dibersihkan.', 'info');
+        });
+      });
+
+      // Init
+      loadHistory();
+      renderTable();
+      updateTextStats();
+      updateImageControlsState();
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+</body>
+</html>
